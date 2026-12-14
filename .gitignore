@@ -1,0 +1,48 @@
+# --- Private planning notes (never committed) ---
+CLAUDE.md
+planning/
+
+# --- Documents and derived data (never committed) ---
+inbox/
+processed/
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# --- Model files ---
+*.gguf
+models/
+
+# --- Secrets ---
+.env
+.env.*
+
+# --- Python ---
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Experiment tracking ---
+mlruns/
+mlartifacts/
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+.DS_Store
+
+# --- Personal Claude skills (not part of the project) ---
+.agents/
+.claude/skills/
+skills-lock.json
