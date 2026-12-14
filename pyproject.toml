@@ -4,7 +4,9 @@ version = "0.0.1"
 description = "Local-first document assistant for personal papers (contracts, invoices, leases)."
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "pypdf>=7.4.0",
+]
 
 [dependency-groups]
 dev = [
@@ -15,7 +17,6 @@ dev = [
 demo = [
     "reportlab>=4",
     "pillow>=10.1",
-    "pypdf>=5",
 ]
 
 [tool.uv]
