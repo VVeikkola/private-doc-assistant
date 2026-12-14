@@ -3,7 +3,7 @@ name = "doc-assistant"
 version = "0.0.1"
 description = "Local-first document assistant for personal papers (contracts, invoices, leases)."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = []
 
 [dependency-groups]
@@ -30,7 +30,7 @@ packages = ["src/doc_assistant"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "PT"]
