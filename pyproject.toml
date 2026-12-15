@@ -26,6 +26,8 @@ demo = [
 
 [tool.uv]
 default-groups = ["dev", "demo"]
+# Same interpreter (and bundled SQLite) on every machine: never the OS Python (D-024).
+python-preference = "only-managed"
 
 [build-system]
 requires = ["hatchling"]
