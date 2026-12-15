@@ -13,7 +13,7 @@ def error_types(exc_info) -> set[tuple[str, str]]:
     return {(str(e["loc"][0]), e["type"]) for e in exc_info.value.errors()}
 
 
-# --- PageRecord: the worked example (these pass already) -------------------------------
+# --- PageRecord ----------------------------------------------------------------------
 
 
 def test_page_record_valid():
@@ -41,7 +41,7 @@ def test_page_record_rejects_unknown_field():
     assert ("page_nubmer", "extra_forbidden") in error_types(exc_info)
 
 
-# --- DocumentRecord: your task ----------------------------------------------------------
+# --- DocumentRecord ------------------------------------------------------------------
 
 
 def valid_data(**overrides):

@@ -11,6 +11,9 @@ dependencies = [
     "pypdfium2>=5.15.2",
 ]
 
+[project.scripts]
+doc-assistant = "doc_assistant.cli:main"
+
 [dependency-groups]
 dev = [
     "pytest>=8",

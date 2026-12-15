@@ -8,8 +8,6 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-# --- Worked example (lesson 0003): read this first -------------------------------------
-
 
 class PageRecord(BaseModel):
     """Text of one page and how it was obtained (lineage)."""
@@ -23,13 +21,10 @@ class PageRecord(BaseModel):
     method: Literal["text_layer", "ocr"]  # where the text came from
 
 
-# --- Your task (lesson 0003) -----------------------------------------------------------
-
-
 class DocumentRecord(BaseModel):
     """One ingested file.
 
-    Rules (each one is a field you add, with the right constraint):
+    Fields and their rules:
       sha256             the content hash from file_sha256: exactly 64 lowercase hex chars
       original_filename  the name the file had in the inbox; must not be empty
       size_bytes         file size in bytes; 0 or more

@@ -5,6 +5,7 @@ planning/
 # --- Documents and derived data (never committed) ---
 inbox/
 processed/
+failed/
 data/
 *.db
 *.db-journal
