@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 import pytest
 
 from doc_assistant.models import DocumentRecord, PageRecord
+from doc_assistant.sqlite_store import SqliteDocumentStore
 from doc_assistant.storage import InMemoryDocumentStore
 
 SHA_A = "a" * 64
@@ -25,9 +26,19 @@ def make_record(sha256: str = SHA_A, filename: str = "lasku.pdf") -> DocumentRec
     )
 
 
-@pytest.fixture(params=[InMemoryDocumentStore], ids=lambda cls: cls.__name__)
-def store(request):
-    return request.param()
+def in_memory_store(tmp_path):
+    return InMemoryDocumentStore()
+
+
+def sqlite_store(tmp_path):
+    return SqliteDocumentStore(tmp_path / "docs.db")
+
+
+# Each entry is a factory: it gets a fresh temporary folder and returns an empty store.
+# Every test below runs once per factory.
+@pytest.fixture(params=[in_memory_store, sqlite_store], ids=lambda factory: factory.__name__)
+def store(request, tmp_path):
+    return request.param(tmp_path)
 
 
 def test_empty_store(store):
