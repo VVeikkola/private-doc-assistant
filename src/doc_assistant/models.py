@@ -39,3 +39,26 @@ class DocumentRecord(BaseModel):
     size_bytes: int = Field(ge=0)
     ingested_at: AwareDatetime
     pages: list[PageRecord] = Field(min_length=1)
+
+
+class Chunk(BaseModel):
+    """A piece of one page's text: the unit that is indexed, searched and cited (D-026).
+
+    Fields and their rules:
+      doc_sha256   the document's sha256 (same rule as DocumentRecord.sha256)
+      page_number  the page the text comes from; 1 or more
+      chunk_index  position within that page; 0 or more (0 = first chunk on the page)
+      text         the chunk's words joined with single spaces; must not be empty
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    doc_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    page_number: int = Field(ge=1)
+    chunk_index: int = Field(ge=0)
+    text: str = Field(min_length=1)
+
+    @property
+    def chunk_id(self) -> str:
+        """Stable id: the same document always yields the same ids, so re-indexing is safe."""
+        return f"{self.doc_sha256}:{self.page_number}:{self.chunk_index}"
