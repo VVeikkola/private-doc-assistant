@@ -62,3 +62,16 @@ class Chunk(BaseModel):
     def chunk_id(self) -> str:
         """Stable id: the same document always yields the same ids, so re-indexing is safe."""
         return f"{self.doc_sha256}:{self.page_number}:{self.chunk_index}"
+
+
+class SearchHit(BaseModel):
+    """One search result: a chunk and how well it matched (higher score = better match).
+
+    Scores are only comparable within one search method; hybrid fusion (RRF) uses the
+    rank, i.e. the position in the result list, not the score.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    chunk: Chunk
+    score: float
