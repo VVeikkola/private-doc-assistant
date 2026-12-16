@@ -1,0 +1,20 @@
+{"id": "q01", "question": "KK-77812", "kind": "exact", "must_contain": "KK-77812", "note": "contract number: a code only keyword search can match exactly"}
+{"id": "q02", "question": "KUU-4410-998213", "kind": "exact", "must_contain": "KUU-4410-998213", "note": "insurance number"}
+{"id": "q03", "question": "FI40 4006 0010 0423 17", "kind": "exact", "must_contain": "FI40 4006 0010 0423 17", "note": "IBAN of the electricity invoice, split into groups"}
+{"id": "q04", "question": "Paljonko vuokra on kuukaudessa?", "kind": "paraphrase", "must_contain": "1 045,00 €", "note": "natural question, answer is a number"}
+{"id": "q05", "question": "Mikä on kotivakuutuksen omavastuu?", "kind": "paraphrase", "must_contain": "300 € vahinkoa kohden", "note": "two insurance excesses in the text: the general one is the answer"}
+{"id": "q06", "question": "Milloin astianpesukoneen takuu loppuu?", "kind": "paraphrase", "must_contain": "päättyy 12.6.2027", "note": "scanned receipt: answer comes through OCR"}
+{"id": "q07", "question": "Mihin mennessä sähkölasku pitää maksaa?", "kind": "paraphrase", "must_contain": "28.12.2026", "note": "invoice due date, asked without the word eräpäivä"}
+{"id": "q08", "question": "Paljonko laajakaista maksaa määräajan jälkeen?", "kind": "paraphrase", "must_contain": "39,90 €", "note": "price after the fixed term"}
+{"id": "q09", "question": "vuokran korotuksesta", "kind": "inflection", "must_contain": "elinkustannusindeksin", "note": "text has the compound Vuokrankorotus, query has two inflected words"}
+{"id": "q10", "question": "irtisanomisajasta", "kind": "inflection", "must_contain": "yksi (1) kalenterikuukausi", "note": "the real-document miss of 2026-12-16, in fake text"}
+{"id": "q11", "question": "sähkösopimuksen päättymisestä", "kind": "inflection", "must_contain": "päättyy 31.3.2027", "note": "text: Sopimuskausi ... päättyy; query in elative and genitive"}
+{"id": "q12", "question": "Mikä on asunnon pinta-ala?", "kind": "synonym", "must_contain": "54,5 m²", "note": "text says only 2h+k, 54,5 m²: no word in common"}
+{"id": "q13", "question": "Kuuluuko sähkö vuokraan?", "kind": "synonym", "must_contain": "Sähkö ei sisälly vuokraan", "note": "kuulua vs sisältyä"}
+{"id": "q14", "question": "Paljonko kotivakuutus maksaa vuodessa?", "kind": "synonym", "must_contain": "312,60 €", "note": "text says Vuosimaksu"}
+{"id": "q15", "question": "Milloin auto pitää katsastaa?", "kind": "off_topic", "note": "no document is about a car: for a future relevance cut-off"}
+{"id": "q16", "question": "Mikä on lempiruokani?", "kind": "off_topic", "note": "nothing in the documents answers this"}
+{"id": "q17", "question": "RE-2025-004581", "kind": "exact", "must_contain": "RE-2025-004581", "note": "electricity contract number; appears in the contract and the invoice, either chunk counts"}
+{"id": "q18", "question": "Paljonko maksoin vuokravakuutta?", "kind": "paraphrase", "must_contain": "2 090,00 €", "note": "deposit: the lease says Vakuus, the question says vuokravakuus"}
+{"id": "q19", "question": "Mitä kerrotaan astianpesukoneen takuusta?", "kind": "inflection", "must_contain": "24 kuukautta ostopäivästä", "note": "takuusta (elative) vs Takuu in the receipt; scanned, answer comes through OCR"}
+{"id": "q20", "question": "Paljonko maksan netistä kuussa?", "kind": "synonym", "must_contain": "kuukausimaksu jaksolta", "note": "netti/kuussa vs Laajakaista/kuukausimaksu: no shared word"}
