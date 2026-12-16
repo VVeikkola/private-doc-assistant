@@ -32,3 +32,25 @@ def test_scanned_pdf_has_no_text_layer(demo_dir, manifest):
 def test_every_doc_has_hetu_or_iban(manifest):
     for doc in manifest["documents"]:
         assert {"hetu", "iban"} & doc["planted_pii"].keys(), doc["filename"]
+
+
+def test_photo_sets_are_folders_of_phone_style_jpegs(demo_dir, manifest):
+    """Phase 1.5 relies on these: one folder per document, 72 dpi, true text known."""
+    from PIL import Image
+
+    sets = manifest["photos"]
+    assert {s["folder"] for s in sets} == {"photos/vuokrasopimus", "photos/lasku_sahko"}
+    for photo_set in sets:
+        for page in photo_set["pages"]:
+            with Image.open(demo_dir / photo_set["folder"] / page["file"]) as img:
+                assert img.format == "JPEG"
+                assert img.info["dpi"] == (72, 72)
+                orientation = img.getexif().get(0x0112)
+            assert (orientation == 6) is page["exif_rotated"]
+            assert page["text"].strip()
+
+
+def test_lease_photos_are_two_pages_and_one_is_sideways(manifest):
+    lease = next(s for s in manifest["photos"] if s["folder"] == "photos/vuokrasopimus")
+    assert [p["exif_rotated"] for p in lease["pages"]] == [False, True]
+    assert "Irtisanomisaika" in lease["pages"][0]["text"]

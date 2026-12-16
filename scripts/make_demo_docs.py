@@ -1,8 +1,10 @@
 """Generate fake Finnish demo documents for development and tests.
 
-Produces 5 text-based PDFs and 1 image-only ("scanned") PDF, plus manifest.json
-listing every planted personal value (henkilötunnus, IBAN, phone, email, ...) so
-masking and extraction can be tested against known ground truth.
+Produces 5 text-based PDFs, 1 image-only ("scanned") PDF and a photos/ folder of
+phone-style JPEG photos (one sub-folder per document), plus manifest.json listing every
+planted personal value (henkilötunnus, IBAN, phone, email, ...) and the true text of every
+photographed page, so masking, extraction and OCR quality can be tested against known
+ground truth.
 
 ALL DATA IS FICTIONAL. Henkilötunnus individual numbers are in the 900-999 range
 (reserved for temporary / test identifiers). Company names are invented.
@@ -20,7 +22,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
@@ -427,6 +429,155 @@ def render_scanned_pdf(doc: DemoDoc, path: Path, rng: random.Random) -> None:
     img.save(path, "PDF", resolution=dpi)
 
 
+# ---------------------------------------------------------------------------
+# Phone photos: what real documents will mostly look like (plan phase 1.5)
+# ---------------------------------------------------------------------------
+
+PHOTO_SIZE = (3024, 4032)  # typical 12 MP phone photo, portrait
+EXIF_ORIENTATION = 0x0112
+ROTATE_90_CW = 6  # EXIF value: "rotate 90 degrees clockwise to display upright"
+
+
+@dataclass
+class PhotoSpec:
+    """One photographed document: a folder with one JPEG per page."""
+
+    folder: str
+    source: str  # filename of the DemoDoc it photographs
+    pages: int = 1
+    exif_rotated_pages: tuple[int, ...] = ()  # 1-based pages stored sideways + EXIF tag
+
+
+PHOTO_SPECS = [
+    # The real-life case: a multi-page lease, one page stored sideways by the phone.
+    PhotoSpec("vuokrasopimus", "02_vuokrasopimus.pdf", pages=2, exif_rotated_pages=(2,)),
+    PhotoSpec("lasku_sahko", "04_lasku_sahko_2026-11.pdf"),
+]
+
+
+def document_lines(doc: DemoDoc, width_chars: int = 48) -> list[str]:
+    """The document as plain text lines, wrapped for a photographed paper page."""
+    lines = [doc.title, ""]
+    lines += [f"{key}: {value}" for key, value in doc.header]
+    lines.append("")
+    for para in doc.body:
+        current = ""
+        for word in para.split():
+            if current and len(current) + len(word) + 1 > width_chars:
+                lines.append(current)
+                current = word
+            else:
+                current = f"{current} {word}".strip()
+        lines += [current, ""]
+    lines.append(FOOTER)
+    return lines
+
+
+def split_pages(lines: list[str], pages: int) -> list[list[str]]:
+    size = -(-len(lines) // pages)  # ceiling division
+    return [lines[i : i + size] for i in range(0, len(lines), size)]
+
+
+def render_paper(lines: list[str]) -> Image.Image:
+    """A clean A4 sheet (about 200 dpi) with the lines in a proportional-looking font."""
+    width, height = 1654, 2339
+    paper = Image.new("L", (width, height), color=250)
+    draw = ImageDraw.Draw(paper)
+    font = _load_font(34)
+    y = 160
+    for line in lines:
+        if line:
+            draw.text((140, y), line, font=font, fill=30)
+        y += 52
+    return paper
+
+
+def solve_linear(a: list[list[float]], b: list[float]) -> list[float]:
+    """Gaussian elimination with partial pivoting (no numpy in this project)."""
+    n = len(b)
+    m = [row[:] + [rhs] for row, rhs in zip(a, b, strict=True)]
+    for col in range(n):
+        pivot = max(range(col, n), key=lambda r: abs(m[r][col]))
+        m[col], m[pivot] = m[pivot], m[col]
+        for r in range(n):
+            if r != col:
+                f = m[r][col] / m[col][col]
+                m[r] = [x - f * y for x, y in zip(m[r], m[col], strict=True)]
+    return [m[i][n] / m[i][i] for i in range(n)]
+
+
+def perspective_coeffs(
+    dst: list[tuple[float, float]], src: list[tuple[float, float]]
+) -> list[float]:
+    """Coefficients for Image.transform(PERSPECTIVE): maps output (dst) to input (src)."""
+    a, b = [], []
+    for (x, y), (u, v) in zip(dst, src, strict=True):
+        a.append([x, y, 1, 0, 0, 0, -u * x, -u * y])
+        a.append([0, 0, 0, x, y, 1, -v * x, -v * y])
+        b += [u, v]
+    return solve_linear(a, b)
+
+
+def photograph(paper: Image.Image, rng: random.Random) -> Image.Image:
+    """Paper on a table, shot at a slight angle, with a shadow and a bit of blur."""
+    pw, ph = paper.size
+    cw, ch = PHOTO_SIZE
+
+    def jitter(x: float, y: float) -> tuple[float, float]:
+        return x + rng.uniform(-90, 90), y + rng.uniform(-90, 90)
+
+    # Where the paper's corners land in the photo: a slightly skewed quadrilateral.
+    corners = [jitter(330, 420), jitter(cw - 300, 380), jitter(cw - 220, ch - 330),
+               jitter(260, ch - 380)]  # fmt: skip
+    coeffs = perspective_coeffs(corners, [(0, 0), (pw, 0), (pw, ph), (0, ph)])
+    warped = paper.transform(PHOTO_SIZE, Image.PERSPECTIVE, coeffs, Image.BICUBIC)
+    mask = Image.new("L", paper.size, 255).transform(PHOTO_SIZE, Image.PERSPECTIVE, coeffs)
+
+    table = Image.new("L", PHOTO_SIZE, color=95)
+    photo = Image.composite(warped, table, mask)
+
+    # Uneven light: brightness falls from 100 % on one side to about 60 % on the other.
+    # Rotate a large gradient and keep its centre, so no empty corners show up.
+    angle = rng.choice((90, -90)) + rng.uniform(-20, 20)
+    light = Image.linear_gradient("L").resize((512, 512)).rotate(angle, Image.BICUBIC)
+    light = light.crop((128, 128, 384, 384)).resize(PHOTO_SIZE)
+    light = light.point(lambda v: 150 + v * 105 // 255)
+    photo = ImageChops.multiply(photo, light)
+
+    photo = photo.filter(ImageFilter.GaussianBlur(radius=1.3))
+    warm = Image.merge("RGB", (photo, photo.point(lambda v: v * 97 // 100),
+                               photo.point(lambda v: v * 90 // 100)))  # fmt: skip
+    return warm
+
+
+def save_photo(photo: Image.Image, path: Path, exif_rotated: bool) -> None:
+    """Save like a phone: JPEG, 72 dpi metadata, maybe sideways pixels + EXIF tag."""
+    exif = Image.Exif()
+    if exif_rotated:
+        photo = photo.transpose(Image.Transpose.ROTATE_90)  # pixels stored sideways
+        exif[EXIF_ORIENTATION] = ROTATE_90_CW  # viewers turn it back; naive code won't
+    photo.save(path, "JPEG", quality=72, dpi=(72, 72), exif=exif)
+
+
+def render_photos(docs: list[DemoDoc], out: Path, rng: random.Random) -> list[dict]:
+    by_name = {d.filename: d for d in docs}
+    sets = []
+    for spec in PHOTO_SPECS:
+        folder = out / "photos" / spec.folder
+        folder.mkdir(parents=True, exist_ok=True)
+        pages = []
+        for number, lines in enumerate(
+            split_pages(document_lines(by_name[spec.source]), spec.pages), start=1
+        ):
+            name = f"IMG_{4000 + len(sets) * 10 + number}.jpeg"
+            rotated = number in spec.exif_rotated_pages
+            save_photo(photograph(render_paper(lines), rng), folder / name, rotated)
+            pages.append({"file": name, "exif_rotated": rotated, "text": "\n".join(lines).strip()})
+            print(f"wrote {folder / name}")
+        sets.append({"folder": f"photos/{spec.folder}", "source": spec.source, "pages": pages})
+    return sets
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=Path("data/demo"))
@@ -444,11 +595,14 @@ def main() -> None:
             render_text_pdf(doc, target)
         print(f"wrote {target}")
 
+    photo_sets = render_photos(docs, args.out, rng)
+
     manifest = {
         "note": "All values are fictional. Generated by scripts/make_demo_docs.py.",
         "documents": [
             {k: v for k, v in asdict(d).items() if k not in ("header", "body")} for d in docs
         ],
+        "photos": photo_sets,
     }
     manifest_path = args.out / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
