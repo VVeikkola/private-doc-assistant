@@ -61,6 +61,13 @@ class KeywordIndex:
     def __exit__(self, *exc_info: object) -> None:
         self.close()
 
+    def contains_document(self, doc_sha256: str) -> bool:
+        """Return True if at least one chunk of this document is indexed."""
+        row = self._conn.execute(
+            "SELECT 1 FROM chunks WHERE doc_sha256 = ? LIMIT 1", (doc_sha256,)
+        ).fetchone()
+        return row is not None
+
     def add(self, chunks: Iterable[Chunk]) -> int:
         """Index chunks; ones already indexed (same chunk_id) are skipped. Returns how many
         were new."""
@@ -89,7 +96,10 @@ class KeywordIndex:
         score is BM25 relevance, higher = better. FTS5 gives it in the hidden column
         `rank` (= bm25()) negated, more negative = better, so flip the sign.
         No words in the query, or no match, gives [].
+        Raises ValueError if k < 1 (SQLite would read LIMIT -1 as "no limit").
         """
+        if k < 1:
+            raise ValueError(f"k must be at least 1, got {k}")
         match = to_match_query(query)
         if not match:
             return []

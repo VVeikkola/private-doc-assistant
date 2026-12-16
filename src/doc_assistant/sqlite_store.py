@@ -70,6 +70,10 @@ class SqliteDocumentStore:
             )
         return True
 
+    def hashes(self) -> list[str]:
+        rows = self._conn.execute("SELECT sha256 FROM documents ORDER BY rowid").fetchall()
+        return [sha256 for (sha256,) in rows]  # rowid grows with every insert: oldest first
+
     def get(self, sha256: str) -> DocumentRecord | None:
         doc = self._conn.execute(
             "SELECT original_filename, size_bytes, ingested_at FROM documents WHERE sha256 = ?",

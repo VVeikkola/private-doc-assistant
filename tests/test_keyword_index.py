@@ -106,6 +106,12 @@ def test_k_limits_the_number_of_hits(index):
     assert len(index.search("vuokra", k=2)) == 2
 
 
+@pytest.mark.parametrize("k", [0, -1])
+def test_k_below_one_is_rejected(index, k):
+    with pytest.raises(ValueError, match="k must be at least 1"):
+        index.search("vuokra", k=k)
+
+
 def test_no_match_gives_empty_list(index):
     assert index.search("kissanruoka") == []
 
@@ -128,6 +134,11 @@ def test_index_survives_reopening(db_path):
         assert idx.add(CORPUS) == len(CORPUS)
     with KeywordIndex(db_path) as idx:
         assert ids(idx.search("omavastuu")) == [CORPUS[6].chunk_id]
+
+
+def test_contains_document(index):
+    assert index.contains_document(LEASE)
+    assert not index.contains_document("d" * 64)
 
 
 # --- tokenizer choice: what compound words need -------------------------------------------

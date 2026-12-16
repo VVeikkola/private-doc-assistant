@@ -77,3 +77,14 @@ def test_different_content_is_stored_separately(store):
 def test_contains_does_not_add(store):
     store.contains(SHA_A)
     assert store.get(SHA_A) is None
+
+
+def test_hashes_of_empty_store(store):
+    assert store.hashes() == []
+
+
+def test_hashes_lists_each_document_once_oldest_first(store):
+    store.add(make_record(SHA_B))
+    store.add(make_record(SHA_A))
+    store.add(make_record(SHA_B))  # duplicate: not listed twice
+    assert store.hashes() == [SHA_B, SHA_A]

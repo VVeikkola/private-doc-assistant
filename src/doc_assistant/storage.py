@@ -29,6 +29,10 @@ class DocumentStore(Protocol):
         """Return the stored record, or None if there is none."""
         ...
 
+    def hashes(self) -> list[str]:
+        """Return the sha256 of every stored document, oldest first."""
+        ...
+
 
 class InMemoryDocumentStore:
     """DocumentStore that keeps records in a dict. Forgets everything when the program ends."""
@@ -44,6 +48,9 @@ class InMemoryDocumentStore:
 
     def contains(self, sha256: str) -> bool:
         return sha256 in self._records
+
+    def hashes(self) -> list[str]:
+        return list(self._records)  # dicts keep insertion order
 
     def add(self, record: DocumentRecord) -> bool:
         if self.contains(record.sha256):
