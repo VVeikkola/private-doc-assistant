@@ -15,21 +15,28 @@ from doc_assistant.models import Chunk, SearchHit
 # own letters: with the default, "sää" (weather) and "saa" (gets) would be the same word.
 DEFAULT_TOKENIZER = "unicode61 remove_diacritics 0"
 
-SCHEMA = """
+# Shared by every index over chunks (FTS5 here, vectors in vector_index.py): the integer
+# id is the key both indexes point to.
+CHUNKS_TABLE = """
 CREATE TABLE IF NOT EXISTS chunks (
-    id          INTEGER PRIMARY KEY,     -- rowid: the key FTS5 (and vectors in 2.3) point to
+    id          INTEGER PRIMARY KEY,     -- rowid: the key FTS5 and the vector index point to
     chunk_id    TEXT NOT NULL UNIQUE,    -- sha256:page:index, stable across re-indexing
     doc_sha256  TEXT NOT NULL,
     page_number INTEGER NOT NULL,
     chunk_index INTEGER NOT NULL,
     text        TEXT NOT NULL
 );
+"""
 
+SCHEMA = (
+    CHUNKS_TABLE
+    + """
 -- External-content FTS5 table: stores only the inverted index, the text stays in chunks.
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
     text, content='chunks', content_rowid='id', tokenize='{tokenizer}'
 );
 """
+)
 
 
 def to_match_query(question: str) -> str:
