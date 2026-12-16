@@ -11,7 +11,9 @@ import pytest
 from doc_assistant.embeddings import (
     DEFAULT_CACHE_DIR,
     E5_DIM,
+    E5_MAX_TOKENS,
     E5Embedder,
+    load_e5_token_counter,
     passage_inputs,
     query_input,
 )
@@ -76,3 +78,21 @@ def test_synonym_is_found_by_meaning(e5):
     scores = [cosine(q, p) for p in e5.embed_passages(passages)]
 
     assert scores.index(max(scores)) == 0
+
+
+@pytest.fixture(scope="module")
+def count_tokens():
+    return load_e5_token_counter()
+
+
+@model_downloaded
+def test_counter_includes_prefix_and_special_tokens(count_tokens):
+    # <s> "▁passage" ":" "▁" </s> = 5 tokens even for an empty text (the trailing space of
+    # the prefix is a token of its own when nothing follows)
+    assert count_tokens("") == 5
+    assert count_tokens("Irtisanomisajan pituus on yksi kuukausi.") == 15
+
+
+@model_downloaded
+def test_counter_does_not_truncate(count_tokens):
+    assert count_tokens("sana " * 1000) > E5_MAX_TOKENS

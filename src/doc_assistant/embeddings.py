@@ -10,12 +10,16 @@ e5 models are trained with two prefixes and expect them at use time too:
 Leaving them out silently lowers search quality; nothing crashes, so tests guard it.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Protocol
 
 E5_MODEL = "intfloat/multilingual-e5-small"
 E5_DIM = 384
+# Longest input the model reads, counted with the prefix and the <s> </s> markers. Longer
+# input is cut from the end WITHOUT a warning (model card: "Long texts will be truncated to
+# at most 512 tokens"; fastembed's tokenizer truncates right at 512).
+E5_MAX_TOKENS = 512
 QUERY_PREFIX = "query: "
 PASSAGE_PREFIX = "passage: "
 
@@ -81,3 +85,25 @@ class E5Embedder:
 
     def embed_query(self, text: str) -> list[float]:
         return next(iter(self._model.embed([query_input(text)]))).tolist()
+
+
+def load_e5_token_counter(cache_dir: Path | str = DEFAULT_CACHE_DIR) -> Callable[[str], int]:
+    """Return count(text): how many tokens e5 sees for this stored text (2.3c, D-031).
+
+    Counts exactly the model input: "passage: " + text, plus <s> and </s>, with the
+    tokenizer file of the downloaded model and truncation OFF (a counter that stops at 512
+    could never report a chunk that is too long). Needs the model in cache_dir.
+    """
+    from tokenizers import Tokenizer
+
+    pattern = "models--" + E5_MODEL.replace("/", "--") + "/snapshots/*/tokenizer.json"
+    files = sorted(Path(cache_dir).glob(pattern))
+    if not files:
+        raise FileNotFoundError(f"e5 tokenizer not found under {cache_dir} (run index first)")
+    tokenizer = Tokenizer.from_file(str(files[-1]))
+    tokenizer.no_truncation()
+
+    def count(text: str) -> int:
+        return len(tokenizer.encode(PASSAGE_PREFIX + text).ids)
+
+    return count
