@@ -3,8 +3,24 @@
 import shutil
 
 import pytest
+from word_hash_embedder import WordHashEmbedder
 
+from doc_assistant import cli
 from doc_assistant.cli import main
+from doc_assistant.keyword_index import KeywordIndex
+
+
+@pytest.fixture(autouse=True)
+def fake_model(monkeypatch):
+    """CLI tests never load e5: every load_embedder call gets the word-hash fake."""
+    loads = []
+
+    def load(models_dir):
+        loads.append(models_dir)
+        return WordHashEmbedder()
+
+    monkeypatch.setattr(cli, "load_embedder", load)
+    return loads
 
 
 def test_missing_inbox_exits_with_2(tmp_path, capsys):
@@ -34,6 +50,7 @@ def test_ingest_text_pdfs_then_run_again(demo_dir, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "2 files: 2 ingested, 0 duplicate, 0 failed" in out
     assert "indexed 2 documents" in out  # ingest also brings the search index up to date
+    assert "embedded 2 chunks" in out  # ... and the vectors
     assert (tmp_path / "data" / "docs.db").exists()
 
     shutil.copy(demo_dir / "01_sahkosopimus.pdf", inbox / "kopio.pdf")
@@ -41,6 +58,7 @@ def test_ingest_text_pdfs_then_run_again(demo_dir, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "1 files: 0 ingested, 1 duplicate, 0 failed" in out
     assert "indexed 0 documents, 0 chunks" in out
+    assert "embedded 0 chunks" in out
 
 
 @pytest.fixture
@@ -87,10 +105,46 @@ def test_search_rejects_k_below_one(ingested_db):
         main(["search", "vuokra", "-k", "0", "--db", str(ingested_db)])
 
 
-def test_index_is_a_no_op_after_ingest(ingested_db, capsys):
+def test_index_is_a_no_op_after_ingest(ingested_db, capsys, fake_model):
     capsys.readouterr()
+    fake_model.clear()
     assert main(["index", "--db", str(ingested_db)]) == 0
-    assert "indexed 0 documents, 0 chunks" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "indexed 0 documents, 0 chunks" in out
+    assert "embedded 0 chunks" in out
+    assert fake_model == []  # nothing to embed: the model is not loaded
+
+
+def test_vector_search_finds_lease_with_file_and_page(ingested_db, capsys):
+    capsys.readouterr()
+    args = ["search", "vuokrasopimus KK-77812", "--mode", "vector", "--db", str(ingested_db)]
+    assert main(args) == 0
+    first_hit = capsys.readouterr().out.splitlines()[0]
+    assert first_hit.startswith("1. ")
+    assert "02_vuokrasopimus.pdf  p. 1" in first_hit
+
+
+def test_vector_search_uses_the_models_folder(ingested_db, fake_model, tmp_path):
+    fake_model.clear()
+    models = tmp_path / "my-models"
+    main(
+        ["search", "vuokra", "--mode", "vector", "--models", str(models), "--db", str(ingested_db)]
+    )
+    assert fake_model == [models]
+
+
+def test_keyword_search_does_not_load_the_model(ingested_db, fake_model):
+    fake_model.clear()
+    main(["search", "vuokra", "--db", str(ingested_db)])
+    assert fake_model == []
+
+
+def test_vector_search_before_any_vectors_says_so(tmp_path, capsys):
+    db = tmp_path / "docs.db"
+    with KeywordIndex(db):
+        pass  # a database with tables but nothing indexed
+    assert main(["search", "vuokra", "--mode", "vector", "--db", str(db)]) == 0
+    assert "no vectors yet" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("command", [["index"], ["search", "vuokra"]])

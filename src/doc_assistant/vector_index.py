@@ -57,6 +57,12 @@ class VectorIndex:
         """How many chunks have a vector."""
         return self._conn.execute("SELECT count(*) FROM chunks_vec").fetchone()[0]
 
+    def missing_count(self) -> int:
+        """How many chunks have no vector yet (cheap: no model needed to ask)."""
+        return self._conn.execute(
+            "SELECT count(*) FROM chunks WHERE id NOT IN (SELECT rowid FROM chunks_vec)"
+        ).fetchone()[0]
+
     def embed_missing(self, embedder: Embedder, batch_size: int = 32) -> int:
         """Embed every chunk that has no vector yet; return how many were embedded.
 

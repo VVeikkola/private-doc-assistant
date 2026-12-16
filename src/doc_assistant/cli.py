@@ -1,23 +1,32 @@
 """Command-line entry point: `uv run doc-assistant ingest | index | search`.
 
-A thin layer: it parses arguments, opens the store and index, calls the library and
+A thin layer: it parses arguments, opens the store and indexes, calls the library and
 prints what happened. The logic lives in doc_assistant.ingest.pipeline,
-doc_assistant.indexing and doc_assistant.keyword_index.
+doc_assistant.indexing, doc_assistant.keyword_index and doc_assistant.vector_index.
 """
 
 import argparse
 import sys
+import time
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
-from doc_assistant.indexing import index_new_documents
+from doc_assistant.embeddings import DEFAULT_CACHE_DIR, E5_DIM, E5Embedder, Embedder
+from doc_assistant.indexing import embed_new_chunks, index_new_documents
 from doc_assistant.ingest.pipeline import ingest_inbox
 from doc_assistant.keyword_index import KeywordIndex
+from doc_assistant.models import SearchHit
 from doc_assistant.sqlite_store import SqliteDocumentStore
+from doc_assistant.vector_index import VectorIndex
 
 DEFAULT_DB = Path("data/docs.db")
 SNIPPET_CHARS = 160
+
+
+def load_embedder(models_dir: Path) -> Embedder:
+    """The one place the CLI loads e5 (tests replace this function with a fake)."""
+    return E5Embedder(cache_dir=models_dir)
 
 
 def positive_int(text: str) -> int:
@@ -36,21 +45,51 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--processed", type=Path, default=Path("processed"))
     ingest.add_argument("--failed", type=Path, default=Path("failed"))
     ingest.add_argument("--db", type=Path, default=DEFAULT_DB)
+    ingest.add_argument("--models", type=Path, default=DEFAULT_CACHE_DIR)
 
     index = commands.add_parser("index", help="index stored documents that are not indexed yet")
     index.add_argument("--db", type=Path, default=DEFAULT_DB)
+    index.add_argument("--models", type=Path, default=DEFAULT_CACHE_DIR)
 
-    search = commands.add_parser("search", help="keyword search (BM25) over indexed chunks")
+    search = commands.add_parser("search", help="search indexed chunks")
     search.add_argument("query", help='free text, e.g. "milloin irtisanomisaika päättyy"')
     search.add_argument("-k", type=positive_int, default=5, help="number of hits (default 5)")
+    search.add_argument(
+        "--mode",
+        choices=["keyword", "vector"],
+        default="keyword",
+        help="keyword = exact words, BM25 (default); vector = meaning, e5 embeddings",
+    )
     search.add_argument("--db", type=Path, default=DEFAULT_DB)
+    search.add_argument("--models", type=Path, default=DEFAULT_CACHE_DIR)
     return parser
 
 
-def print_index_summary(store: SqliteDocumentStore, db: Path) -> None:
+def print_index_summary(store: SqliteDocumentStore, db: Path, models: Path) -> None:
     with KeywordIndex(db) as index:
         summary = index_new_documents(store, index)
     print(f"indexed {summary.documents} documents, {summary.chunks} chunks")
+
+    load_seconds = 0.0
+
+    def timed_load() -> Embedder:
+        nonlocal load_seconds
+        start = time.perf_counter()
+        embedder = load_embedder(models)
+        load_seconds = time.perf_counter() - start
+        return embedder
+
+    start = time.perf_counter()
+    with VectorIndex(db, dim=E5_DIM) as vectors:
+        embedded = embed_new_chunks(vectors, timed_load)
+    if embedded:
+        embed_seconds = time.perf_counter() - start - load_seconds
+        print(
+            f"embedded {embedded} chunks in {embed_seconds:.1f} s"
+            f" ({embed_seconds / embedded * 1000:.0f} ms/chunk, model load {load_seconds:.1f} s)"
+        )
+    else:
+        print("embedded 0 chunks")
 
 
 def run_ingest(args: argparse.Namespace) -> int:
@@ -69,7 +108,7 @@ def run_ingest(args: argparse.Namespace) -> int:
             f"{len(results)} files: {counts['ingested']} ingested, "
             f"{counts['duplicate']} duplicate, {counts['failed']} failed"
         )
-        print_index_summary(store, args.db)
+        print_index_summary(store, args.db, args.models)
     return 1 if counts["failed"] else 0  # non-zero lets a scheduler notice failures
 
 
@@ -85,23 +124,39 @@ def run_index(args: argparse.Namespace) -> int:
     if not db_exists(args.db):
         return 2
     with SqliteDocumentStore(args.db) as store:
-        print_index_summary(store, args.db)
+        print_index_summary(store, args.db, args.models)
     return 0
+
+
+def vector_hits(args: argparse.Namespace) -> list[SearchHit] | None:
+    """None when nothing is embedded yet (then the model is not loaded at all)."""
+    with VectorIndex(args.db, dim=E5_DIM) as vectors:
+        if vectors.count() == 0:
+            return None
+        query_vector = load_embedder(args.models).embed_query(args.query)
+        return vectors.search(query_vector, k=args.k)
 
 
 def run_search(args: argparse.Namespace) -> int:
     if not db_exists(args.db):
         return 2
-    with KeywordIndex(args.db) as index, SqliteDocumentStore(args.db) as store:
-        hits = index.search(args.query, k=args.k)
-        if not hits:
-            print("no matches")
+    if args.mode == "vector":
+        hits = vector_hits(args)
+        if hits is None:
+            print("no vectors yet (run: doc-assistant index)")
+            return 0
+    else:
+        with KeywordIndex(args.db) as index:
+            hits = index.search(args.query, k=args.k)
+    if not hits:
+        print("no matches")
+    with SqliteDocumentStore(args.db) as store:
         for rank, hit in enumerate(hits, start=1):
             record = store.get(hit.chunk.doc_sha256)
             filename = record.original_filename if record else hit.chunk.doc_sha256[:12]
             text = hit.chunk.text
             snippet = text if len(text) <= SNIPPET_CHARS else text[:SNIPPET_CHARS] + "…"
-            print(f"{rank}. {hit.score:6.2f}  {filename}  p. {hit.chunk.page_number}")
+            print(f"{rank}. {hit.score:6.3f}  {filename}  p. {hit.chunk.page_number}")
             print(f"   {snippet}")
     return 0
 
