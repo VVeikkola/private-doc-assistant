@@ -6,9 +6,12 @@ Every expected score is a sum of fractions 1 / (k + rank) and can be checked by 
 from collections.abc import Sequence
 
 import pytest
+from word_hash_embedder import WordHashEmbedder
 
-from doc_assistant.hybrid import RRF_K, rrf_fuse
+from doc_assistant.hybrid import RRF_K, hybrid_search, rrf_fuse
+from doc_assistant.keyword_index import KeywordIndex
 from doc_assistant.models import Chunk, SearchHit
+from doc_assistant.vector_index import VectorIndex
 
 DOC = "a" * 64
 
@@ -99,3 +102,67 @@ def test_one_empty_list_is_like_a_search_that_found_nothing():
 def test_limit_must_be_positive():
     with pytest.raises(ValueError, match="limit"):
         rrf_fuse([ranking("A")], limit=0)
+
+
+# --- hybrid_search: the wiring around rrf_fuse (2.4b, written by Claude) -----------------
+
+
+class CountingLoader:
+    def __init__(self) -> None:
+        self.loads = 0
+
+    def __call__(self):
+        self.loads += 1
+        return WordHashEmbedder()
+
+
+@pytest.fixture
+def indexes(tmp_path):
+    db = tmp_path / "index.db"
+    corpus = [
+        Chunk(doc_sha256=DOC, page_number=1, chunk_index=0, text="Sopimusnumero KK-77812."),
+        Chunk(doc_sha256=DOC, page_number=2, chunk_index=0, text="Vuokra on 850 euroa."),
+        Chunk(doc_sha256=DOC, page_number=3, chunk_index=0, text="Kotieläimet sallittu."),
+    ]
+    with KeywordIndex(db) as keywords:
+        keywords.add(corpus)
+    with KeywordIndex(db) as keywords, VectorIndex(db, dim=WordHashEmbedder.dim) as vectors:
+        yield keywords, vectors, corpus
+
+
+def test_hybrid_uses_both_searches(indexes):
+    keywords, vectors, corpus = indexes
+    vectors.embed_missing(WordHashEmbedder())
+    loader = CountingLoader()
+
+    hits = hybrid_search("KK-77812", keywords, vectors, loader, k=3)
+
+    assert hits[0].chunk == corpus[0]  # first in both lists
+    assert len(hits) == 3  # vector search ranks every chunk, so all three appear
+    assert loader.loads == 1
+
+
+def test_hybrid_without_vectors_is_keyword_only_and_loads_no_model(indexes):
+    keywords, vectors, corpus = indexes
+    loader = CountingLoader()
+
+    hits = hybrid_search("KK-77812", keywords, vectors, loader, k=3)
+
+    assert [h.chunk for h in hits] == [corpus[0]]
+    assert loader.loads == 0
+
+
+def test_hybrid_k_limits_hits(indexes):
+    keywords, vectors, _ = indexes
+    vectors.embed_missing(WordHashEmbedder())
+
+    assert len(hybrid_search("vuokra", keywords, vectors, CountingLoader(), k=1)) == 1
+
+
+def test_hybrid_reads_at_least_k_from_each_search(indexes):
+    keywords, vectors, _ = indexes
+    vectors.embed_missing(WordHashEmbedder())
+
+    hits = hybrid_search("vuokra", keywords, vectors, CountingLoader(), k=3, depth=1)
+
+    assert len(hits) == 3  # depth is raised to k, or k hits could never be found

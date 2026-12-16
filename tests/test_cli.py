@@ -8,6 +8,7 @@ from word_hash_embedder import WordHashEmbedder
 from doc_assistant import cli
 from doc_assistant.cli import main
 from doc_assistant.keyword_index import KeywordIndex
+from doc_assistant.models import Chunk
 
 
 @pytest.fixture(autouse=True)
@@ -86,10 +87,21 @@ def test_search_finds_contract_number_with_file_and_page(ingested_db, capsys):
     assert "02_vuokrasopimus.pdf  p. 1" in first_hit
 
 
-def test_search_without_matches(ingested_db, capsys):
+def test_keyword_search_without_matches(ingested_db, capsys):
     capsys.readouterr()
-    assert main(["search", "kissanruoka", "--db", str(ingested_db)]) == 0
+    assert main(["search", "kissanruoka", "--mode", "keyword", "--db", str(ingested_db)]) == 0
     assert capsys.readouterr().out == "no matches\n"
+
+
+def test_hybrid_is_the_default_and_always_returns_nearest_chunks(ingested_db, capsys, fake_model):
+    capsys.readouterr()
+    fake_model.clear()
+    assert main(["search", "kissanruoka", "--db", str(ingested_db)]) == 0
+    out = capsys.readouterr().out
+    # No keyword matches, but vector search always has nearest neighbours: hybrid never
+    # says "no matches" (a relevance cut-off is an open question, D-032).
+    assert out.startswith("1. ")
+    assert len(fake_model) == 1  # the model was loaded for the query
 
 
 def test_search_k_limits_hits(ingested_db, capsys):
@@ -135,8 +147,20 @@ def test_vector_search_uses_the_models_folder(ingested_db, fake_model, tmp_path)
 
 def test_keyword_search_does_not_load_the_model(ingested_db, fake_model):
     fake_model.clear()
-    main(["search", "vuokra", "--db", str(ingested_db)])
+    main(["search", "vuokra", "--mode", "keyword", "--db", str(ingested_db)])
     assert fake_model == []
+
+
+def test_hybrid_before_any_vectors_falls_back_to_keywords_with_a_note(tmp_path, capsys):
+    db = tmp_path / "docs.db"
+    with KeywordIndex(db) as keywords:
+        keywords.add(
+            [Chunk(doc_sha256="a" * 64, page_number=1, chunk_index=0, text="Vuokra 850 euroa.")]
+        )
+    assert main(["search", "vuokra", "--db", str(db)]) == 0
+    captured = capsys.readouterr()
+    assert captured.out.startswith("1. ")
+    assert "no vectors yet" in captured.err
 
 
 def test_vector_search_before_any_vectors_says_so(tmp_path, capsys):

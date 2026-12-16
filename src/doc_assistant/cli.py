@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from doc_assistant.embeddings import DEFAULT_CACHE_DIR, E5_DIM, E5Embedder, Embedder
+from doc_assistant.hybrid import hybrid_search
 from doc_assistant.indexing import embed_new_chunks, index_new_documents
 from doc_assistant.ingest.pipeline import ingest_inbox
 from doc_assistant.keyword_index import KeywordIndex
@@ -56,9 +57,10 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("-k", type=positive_int, default=5, help="number of hits (default 5)")
     search.add_argument(
         "--mode",
-        choices=["keyword", "vector"],
-        default="keyword",
-        help="keyword = exact words, BM25 (default); vector = meaning, e5 embeddings",
+        choices=["hybrid", "keyword", "vector"],
+        default="hybrid",
+        help="hybrid = both fused with RRF (default); keyword = exact words, BM25; "
+        "vector = meaning, e5 embeddings",
     )
     search.add_argument("--db", type=Path, default=DEFAULT_DB)
     search.add_argument("--models", type=Path, default=DEFAULT_CACHE_DIR)
@@ -145,9 +147,19 @@ def run_search(args: argparse.Namespace) -> int:
         if hits is None:
             print("no vectors yet (run: doc-assistant index)")
             return 0
-    else:
+    elif args.mode == "keyword":
         with KeywordIndex(args.db) as index:
             hits = index.search(args.query, k=args.k)
+    else:
+        with KeywordIndex(args.db) as keywords, VectorIndex(args.db, dim=E5_DIM) as vectors:
+            if vectors.count() == 0:
+                print(
+                    "note: no vectors yet, keyword search only (run: doc-assistant index)",
+                    file=sys.stderr,
+                )
+            hits = hybrid_search(
+                args.query, keywords, vectors, lambda: load_embedder(args.models), k=args.k
+            )
     if not hits:
         print("no matches")
     with SqliteDocumentStore(args.db) as store:
@@ -156,7 +168,7 @@ def run_search(args: argparse.Namespace) -> int:
             filename = record.original_filename if record else hit.chunk.doc_sha256[:12]
             text = hit.chunk.text
             snippet = text if len(text) <= SNIPPET_CHARS else text[:SNIPPET_CHARS] + "…"
-            print(f"{rank}. {hit.score:6.3f}  {filename}  p. {hit.chunk.page_number}")
+            print(f"{rank}. {hit.score:7.4f}  {filename}  p. {hit.chunk.page_number}")
             print(f"   {snippet}")
     return 0
 
