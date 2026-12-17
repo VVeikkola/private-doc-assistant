@@ -1,8 +1,9 @@
-"""Command-line entry point: `uv run doc-assistant ingest | index | search`.
+"""Command-line entry point: `uv run doc-assistant ingest | index | search | ask`.
 
 A thin layer: it parses arguments, opens the store and indexes, calls the library and
 prints what happened. The logic lives in doc_assistant.ingest.pipeline,
-doc_assistant.indexing, doc_assistant.keyword_index and doc_assistant.vector_index.
+doc_assistant.indexing, doc_assistant.keyword_index, doc_assistant.vector_index and
+doc_assistant.answerer.
 """
 
 import argparse
@@ -12,12 +13,15 @@ from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
+from doc_assistant.answerer import DEFAULT_LLM_URL, Answerer, LlamaServerAnswerer, LLMError
+from doc_assistant.answering import AnswerFormatError
 from doc_assistant.embeddings import DEFAULT_CACHE_DIR, E5_DIM, E5Embedder, Embedder
 from doc_assistant.hybrid import hybrid_search
 from doc_assistant.indexing import embed_new_chunks, index_new_documents
 from doc_assistant.ingest.pipeline import ingest_inbox
 from doc_assistant.keyword_index import KeywordIndex
 from doc_assistant.models import SearchHit
+from doc_assistant.prompts import PROMPT_VERSION
 from doc_assistant.sqlite_store import SqliteDocumentStore
 from doc_assistant.vector_index import VectorIndex
 
@@ -28,6 +32,11 @@ SNIPPET_CHARS = 160
 def load_embedder(models_dir: Path) -> Embedder:
     """The one place the CLI loads e5 (tests replace this function with a fake)."""
     return E5Embedder(cache_dir=models_dir)
+
+
+def load_answerer(llm_url: str) -> Answerer:
+    """The one place the CLI creates the answerer (tests replace this function with a fake)."""
+    return LlamaServerAnswerer(llm_url)
 
 
 def positive_int(text: str) -> int:
@@ -64,6 +73,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     search.add_argument("--db", type=Path, default=DEFAULT_DB)
     search.add_argument("--models", type=Path, default=DEFAULT_CACHE_DIR)
+
+    ask = commands.add_parser("ask", help="answer a question from the documents, with sources")
+    ask.add_argument("query", help='a question, e.g. "kuinka pitkä irtisanomisaika minulla on"')
+    ask.add_argument(
+        "-k",
+        type=positive_int,
+        default=3,
+        help="chunks given to the model (default 3: recall@3 0.94 on the demo set, and "
+        "every chunk adds prefill time)",
+    )
+    ask.add_argument("--llm-url", default=DEFAULT_LLM_URL, help=f"default {DEFAULT_LLM_URL}")
+    ask.add_argument("--db", type=Path, default=DEFAULT_DB)
+    ask.add_argument("--models", type=Path, default=DEFAULT_CACHE_DIR)
     return parser
 
 
@@ -139,6 +161,18 @@ def vector_hits(args: argparse.Namespace) -> list[SearchHit] | None:
         return vectors.search(query_vector, k=args.k)
 
 
+def hybrid_hits(args: argparse.Namespace) -> list[SearchHit]:
+    with KeywordIndex(args.db) as keywords, VectorIndex(args.db, dim=E5_DIM) as vectors:
+        if vectors.count() == 0:
+            print(
+                "note: no vectors yet, keyword search only (run: doc-assistant index)",
+                file=sys.stderr,
+            )
+        return hybrid_search(
+            args.query, keywords, vectors, lambda: load_embedder(args.models), k=args.k
+        )
+
+
 def run_search(args: argparse.Namespace) -> int:
     if not db_exists(args.db):
         return 2
@@ -151,15 +185,7 @@ def run_search(args: argparse.Namespace) -> int:
         with KeywordIndex(args.db) as index:
             hits = index.search(args.query, k=args.k)
     else:
-        with KeywordIndex(args.db) as keywords, VectorIndex(args.db, dim=E5_DIM) as vectors:
-            if vectors.count() == 0:
-                print(
-                    "note: no vectors yet, keyword search only (run: doc-assistant index)",
-                    file=sys.stderr,
-                )
-            hits = hybrid_search(
-                args.query, keywords, vectors, lambda: load_embedder(args.models), k=args.k
-            )
+        hits = hybrid_hits(args)
     if not hits:
         print("no matches")
     with SqliteDocumentStore(args.db) as store:
@@ -173,7 +199,39 @@ def run_search(args: argparse.Namespace) -> int:
     return 0
 
 
-COMMANDS = {"ingest": run_ingest, "index": run_index, "search": run_search}
+def run_ask(args: argparse.Namespace) -> int:
+    if not db_exists(args.db):
+        return 2
+    start = time.perf_counter()
+    sources = [hit.chunk for hit in hybrid_hits(args)]
+    retrieved = time.perf_counter()
+    try:
+        answer = load_answerer(args.llm_url).answer(args.query, sources)
+    except LLMError as e:
+        print(f"{e} (is llama-server running?)", file=sys.stderr)
+        return 2
+    except AnswerFormatError as e:
+        print(f"the model's answer was rejected: {e}", file=sys.stderr)
+        return 1
+    answered = time.perf_counter()
+
+    print(answer.text)
+    if answer.citations:
+        print()
+        with SqliteDocumentStore(args.db) as store:
+            for c in answer.citations:
+                record = store.get(c.doc_sha256)
+                filename = record.original_filename if record else c.doc_sha256[:12]
+                print(f"[{c.source_number}] {filename}  p. {c.page_number}")
+    print(
+        f"retrieval {retrieved - start:.1f} s, answer {answered - retrieved:.1f} s, "
+        f"{len(sources)} chunks, prompt {PROMPT_VERSION}",
+        file=sys.stderr,
+    )
+    return 0
+
+
+COMMANDS = {"ingest": run_ingest, "index": run_index, "search": run_search, "ask": run_ask}
 
 
 def main(argv: Sequence[str] | None = None) -> int:

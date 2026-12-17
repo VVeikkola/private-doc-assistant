@@ -177,3 +177,90 @@ def test_missing_database_exits_with_2_and_is_not_created(tmp_path, capsys, comm
     assert main([*command, "--db", str(db)]) == 2
     assert "database not found" in capsys.readouterr().err
     assert not db.exists()
+
+
+# --- ask --------------------------------------------------------------------------------
+
+
+class FakeAnswerer:
+    """Answers with fixed text; records the question and the chunks it was given."""
+
+    def __init__(self, text="Sopimusnumero on KK-77812 [1].", error=None):
+        self.text, self.error, self.calls = text, error, []
+
+    def answer(self, question, sources):
+        from doc_assistant.answering import parse_answer
+
+        self.calls.append((question, list(sources)))
+        if self.error:
+            raise self.error
+        return parse_answer(self.text, sources)
+
+
+@pytest.fixture
+def fake_answerer(monkeypatch):
+    holder = {"answerer": FakeAnswerer(), "urls": []}
+
+    def load(llm_url):
+        holder["urls"].append(llm_url)
+        return holder["answerer"]
+
+    monkeypatch.setattr(cli, "load_answerer", load)
+    return holder
+
+
+def test_ask_prints_the_answer_and_its_cited_source(ingested_db, capsys, fake_answerer):
+    capsys.readouterr()
+    assert main(["ask", "sopimusnumero KK-77812", "--db", str(ingested_db)]) == 0
+
+    out, err = capsys.readouterr()
+    lines = out.splitlines()
+    assert lines[0] == "Sopimusnumero on KK-77812 [1]."
+    assert "[1] 02_vuokrasopimus.pdf  p. 1" in lines
+    assert "prompt answer-v1" in err
+
+
+def test_ask_gives_k_chunks_to_the_model_default_3(ingested_db, fake_answerer):
+    # The test database has only 2 chunks, so the default is checked on the parser.
+    assert cli.build_parser().parse_args(["ask", "vuokra"]).k == 3
+
+    main(["ask", "vuokra", "-k", "1", "--db", str(ingested_db)])
+
+    question, sources = fake_answerer["answerer"].calls[0]
+    assert question == "vuokra"
+    assert len(sources) == 1
+
+
+def test_ask_uses_the_llm_url(ingested_db, fake_answerer):
+    main(["ask", "vuokra", "--llm-url", "http://mac:9000", "--db", str(ingested_db)])
+
+    assert fake_answerer["urls"] == ["http://mac:9000"]
+
+
+def test_ask_not_found_prints_no_sources(ingested_db, capsys, fake_answerer):
+    fake_answerer["answerer"] = FakeAnswerer(text="En löydä vastausta asiakirjoista.")
+    capsys.readouterr()
+
+    assert main(["ask", "lemmikit", "--db", str(ingested_db)]) == 0
+    assert capsys.readouterr().out == "En löydä vastausta asiakirjoista.\n"
+
+
+def test_ask_rejected_answer_exits_with_1(ingested_db, capsys, fake_answerer):
+    fake_answerer["answerer"] = FakeAnswerer(text="Vuokra on 1 045 € [9].")
+
+    assert main(["ask", "vuokra", "--db", str(ingested_db)]) == 1
+    assert "answer was rejected: unknown source" in capsys.readouterr().err
+
+
+def test_ask_without_llm_server_exits_with_2(ingested_db, capsys, fake_answerer):
+    from doc_assistant.answerer import LLMError
+
+    fake_answerer["answerer"] = FakeAnswerer(error=LLMError("cannot reach the LLM server"))
+
+    assert main(["ask", "vuokra", "--db", str(ingested_db)]) == 2
+    assert "is llama-server running?" in capsys.readouterr().err
+
+
+def test_ask_missing_database_exits_with_2(tmp_path, capsys, fake_answerer):
+    assert main(["ask", "vuokra", "--db", str(tmp_path / "typo.db")]) == 2
+    assert fake_answerer["urls"] == []
