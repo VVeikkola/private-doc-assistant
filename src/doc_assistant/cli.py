@@ -1,4 +1,4 @@
-"""Command-line entry point: `uv run doc-assistant ingest | index | search | ask`.
+"""Command-line entry point: `uv run doc-assistant ingest | index | search | ask | chunks`.
 
 A thin layer: it parses arguments, opens the store and indexes, calls the library and
 prints what happened. The logic lives in doc_assistant.ingest.pipeline,
@@ -15,6 +15,7 @@ from pathlib import Path
 
 from doc_assistant.answerer import DEFAULT_LLM_URL, Answerer, LlamaServerAnswerer, LLMError
 from doc_assistant.answering import AnswerFormatError
+from doc_assistant.chunking import chunk_document
 from doc_assistant.embeddings import DEFAULT_CACHE_DIR, E5_DIM, E5Embedder, Embedder
 from doc_assistant.hybrid import hybrid_search
 from doc_assistant.indexing import embed_new_chunks, index_new_documents
@@ -86,6 +87,11 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--llm-url", default=DEFAULT_LLM_URL, help=f"default {DEFAULT_LLM_URL}")
     ask.add_argument("--db", type=Path, default=DEFAULT_DB)
     ask.add_argument("--models", type=Path, default=DEFAULT_CACHE_DIR)
+
+    chunks = commands.add_parser("chunks", help="show how a stored document is split into chunks")
+    chunks.add_argument("document", help="its original file or folder name, or a SHA-256 prefix")
+    chunks.add_argument("--grep", help="only chunks that contain this text (case-insensitive)")
+    chunks.add_argument("--db", type=Path, default=DEFAULT_DB)
     return parser
 
 
@@ -194,7 +200,8 @@ def run_search(args: argparse.Namespace) -> int:
             filename = record.original_filename if record else hit.chunk.doc_sha256[:12]
             text = hit.chunk.text
             snippet = text if len(text) <= SNIPPET_CHARS else text[:SNIPPET_CHARS] + "…"
-            print(f"{rank}. {hit.score:7.4f}  {filename}  p. {hit.chunk.page_number}")
+            where = f"p. {hit.chunk.page_number}  chunk {hit.chunk.chunk_index}"
+            print(f"{rank}. {hit.score:7.4f}  {filename}  {where}")
             print(f"   {snippet}")
     return 0
 
@@ -231,7 +238,41 @@ def run_ask(args: argparse.Namespace) -> int:
     return 0
 
 
-COMMANDS = {"ingest": run_ingest, "index": run_index, "search": run_search, "ask": run_ask}
+def run_chunks(args: argparse.Namespace) -> int:
+    """Print a document's chunks exactly as indexing makes them (same chunk_document call),
+    so you can see where the window boundaries fall and which chunk holds a passage."""
+    if not db_exists(args.db):
+        return 2
+    with SqliteDocumentStore(args.db) as store:
+        records = [store.get(sha) for sha in store.hashes()]
+    records = [r for r in records if r is not None]
+    found = [
+        r
+        for r in records
+        if args.document == r.original_filename or r.sha256.startswith(args.document)
+    ]
+    if len(found) != 1:
+        problem = "no document" if not found else "more than one document matches"
+        names = ", ".join(sorted(r.original_filename for r in (found or records)))
+        print(f"{problem} {args.document!r}; documents: {names}", file=sys.stderr)
+        return 1
+    needle = args.grep.casefold() if args.grep else None
+    for number, chunk in enumerate(chunk_document(found[0])):
+        if needle and needle not in chunk.text.casefold():
+            continue
+        words = len(chunk.text.split())
+        print(f"#{number}  p. {chunk.page_number}  chunk {chunk.chunk_index}, {words} words")
+        print(f"{chunk.text}\n")
+    return 0
+
+
+COMMANDS = {
+    "ingest": run_ingest,
+    "index": run_index,
+    "search": run_search,
+    "ask": run_ask,
+    "chunks": run_chunks,
+}
 
 
 def main(argv: Sequence[str] | None = None) -> int:

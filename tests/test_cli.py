@@ -51,7 +51,7 @@ def test_ingest_text_pdfs_then_run_again(demo_dir, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "2 files: 2 ingested, 0 duplicate, 0 failed" in out
     assert "indexed 2 documents" in out  # ingest also brings the search index up to date
-    assert "embedded 2 chunks" in out  # ... and the vectors
+    assert "embedded 3 chunks" in out  # ... and the vectors (the lease is 2 chunks)
     assert (tmp_path / "data" / "docs.db").exists()
 
     shutil.copy(demo_dir / "01_sahkosopimus.pdf", inbox / "kopio.pdf")
@@ -264,3 +264,50 @@ def test_ask_without_llm_server_exits_with_2(ingested_db, capsys, fake_answerer)
 def test_ask_missing_database_exits_with_2(tmp_path, capsys, fake_answerer):
     assert main(["ask", "vuokra", "--db", str(tmp_path / "typo.db")]) == 2
     assert fake_answerer["urls"] == []
+
+
+# --- chunks: see how a stored document was split ---------------------------------------
+
+
+def test_chunks_prints_every_chunk_of_a_document_with_page_and_words(ingested_db, capsys):
+    assert main(["chunks", "02_vuokrasopimus.pdf", "--db", str(ingested_db)]) == 0
+    out = capsys.readouterr().out
+    headers = [line for line in out.splitlines() if line.startswith("#")]
+    assert len(headers) >= 2
+    assert headers[0].startswith("#0  p. 1  ")
+    assert "words" in headers[0]
+    assert "KK-77812" in out
+    assert "Sähkönmyyntisopimus" not in out  # only the one document
+
+
+def test_chunks_grep_keeps_only_matching_chunks_case_insensitively(ingested_db, capsys):
+    main(["chunks", "02_vuokrasopimus.pdf", "--db", str(ingested_db)])
+    every = [h for h in capsys.readouterr().out.splitlines() if h.startswith("#")]
+    main(["chunks", "02_vuokrasopimus.pdf", "--grep", "KK-77812", "--db", str(ingested_db)])
+    matching = [h for h in capsys.readouterr().out.splitlines() if h.startswith("#")]
+    assert 1 <= len(matching) < len(every)
+    assert set(matching) <= set(every)  # same numbering as the full listing
+    main(["chunks", "02_vuokrasopimus.pdf", "--grep", "kk-77812", "--db", str(ingested_db)])
+    assert [h for h in capsys.readouterr().out.splitlines() if h.startswith("#")] == matching
+
+
+def test_chunks_finds_a_document_by_hash_prefix(ingested_db, capsys):
+    from doc_assistant.sqlite_store import SqliteDocumentStore
+
+    with SqliteDocumentStore(ingested_db) as store:
+        sha = next(h for h in store.hashes() if store.get(h).original_filename.startswith("02"))
+    assert main(["chunks", sha[:10], "--db", str(ingested_db)]) == 0
+    assert "KK-77812" in capsys.readouterr().out
+
+
+def test_chunks_unknown_document_exits_with_1_and_lists_names(ingested_db, capsys):
+    assert main(["chunks", "nope.pdf", "--db", str(ingested_db)]) == 1
+    err = capsys.readouterr().err
+    assert "no document 'nope.pdf'" in err
+    assert "02_vuokrasopimus.pdf" in err
+
+
+def test_search_shows_the_chunk_number_that_chunks_lists(ingested_db, capsys):
+    main(["search", "KK-77812", "--mode", "keyword", "--db", str(ingested_db)])
+    first_hit = capsys.readouterr().out.splitlines()[0]
+    assert first_hit.endswith("02_vuokrasopimus.pdf  p. 1  chunk 0")

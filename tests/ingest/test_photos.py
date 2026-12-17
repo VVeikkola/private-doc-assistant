@@ -201,5 +201,5 @@ def test_demo_lease_photos_end_to_end_with_real_ocr(demo_dir, manifest):
     paths = photo_pages(demo_dir / lease["folder"])
     record = build_photo_record(paths, "vuokrasopimus", photo_set_sha256(paths), NOW)
     assert len(record.pages) == 2
-    assert "Irtisanomisaika" in record.pages[0].text
-    assert "Vesimaksu" in record.pages[1].text  # the sideways page reads correctly
+    assert "Vesimaksu" in record.pages[0].text
+    assert "Irtisanomisaika" in record.pages[1].text  # the sideways page reads correctly

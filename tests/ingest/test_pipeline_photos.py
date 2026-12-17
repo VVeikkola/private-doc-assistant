@@ -235,5 +235,5 @@ def test_lease_folder_end_to_end_with_real_ocr(demo_dir, dirs, store):
     (result,) = ingest_inbox(inbox, store, processed, failed)
 
     record = store.get(result.sha256)
-    assert "Irtisanomisaika" in record.pages[0].text
-    assert "Vesimaksu" in record.pages[1].text  # the sideways page, read upright
+    assert "Vesimaksu" in record.pages[0].text
+    assert "Irtisanomisaika" in record.pages[1].text  # the sideways page, read upright

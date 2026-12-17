@@ -53,4 +53,28 @@ def test_photo_sets_are_folders_of_phone_style_jpegs(demo_dir, manifest):
 def test_lease_photos_are_two_pages_and_one_is_sideways(manifest):
     lease = next(s for s in manifest["photos"] if s["folder"] == "photos/vuokrasopimus")
     assert [p["exif_rotated"] for p in lease["pages"]] == [False, True]
-    assert "Irtisanomisaika" in lease["pages"][0]["text"]
+    assert "Irtisanomisaika" in lease["pages"][1]["text"]  # the notice clauses are on page 2
+
+
+def test_lease_notice_period_is_a_lead_in_plus_indented_bullets(demo_dir):
+    """The real-lease layout of 2026-12-17: the durations sit in bullets that do not
+    repeat the word irtisanomisaika, and when the period starts is a separate clause."""
+    text = _text(demo_dir / "02_vuokrasopimus.pdf")
+    lead_in = text.index("kuinka kauan vuokrasuhde on kestänyt")
+    six_months = text.index("kuusi (6) kuukautta")
+    assert lead_in < text.index("kolme (3) kuukautta") < six_months
+    bullets = text[lead_in:six_months]
+    # Each bullet is its own line. pypdf does not give back "•": it reads the marker as
+    # "\x7f" (a control character), as real PDFs often do, so do not rely on the glyph.
+    item_lines = bullets.splitlines()[1:]
+    assert [line[0].isalnum() for line in item_lines] == [False, False]
+    assert "irtisanomisaika" not in bullets.split(":", 1)[1].lower()
+    assert "lasketaan irtisanomiskuukauden viimeisestä päivästä" in text
+
+
+def test_lease_photos_show_the_bullets_indented(manifest):
+    lease = next(s for s in manifest["photos"] if s["folder"] == "photos/vuokrasopimus")
+    lines = "\n".join(p["text"] for p in lease["pages"]).splitlines()
+    bullets = [line for line in lines if line.lstrip().startswith("•")]
+    assert len(bullets) == 2
+    assert all(line.startswith("    • ") for line in bullets)

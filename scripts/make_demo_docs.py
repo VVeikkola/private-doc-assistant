@@ -24,7 +24,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
@@ -174,16 +174,29 @@ def build_docs() -> list[DemoDoc]:
             ],
             body=[
                 "Sopimuksen voimassaolo: toistaiseksi voimassa oleva sopimus, joka alkaa 1.9.2024.",
-                "Irtisanomisaika: vuokralaisen irtisanomisaika on yksi (1) kalenterikuukausi "
-                "ja vuokranantajan kolme (3) kuukautta, jos vuokrasuhde on kestänyt alle "
-                "vuoden, ja kuusi (6) kuukautta, jos vuokrasuhde on kestänyt vähintään "
-                "vuoden. Irtisanomisaika lasketaan irtisanomiskuukauden viimeisestä päivästä.",
                 "Vuokra: 1 045,00 € kuukaudessa. Vuokra maksetaan kuukauden 2. päivään "
                 f"mennessä vuokranantajan tilille {space_iban(LANDLORD['iban'])}.",
                 "Vuokrankorotus: vuokra tarkistetaan vuosittain 1.9. elinkustannusindeksin "
                 "muutoksen mukaan, kuitenkin vähintään 2 %.",
                 "Vakuus: kahden kuukauden vuokra, 2 090,00 €, on maksettu 25.8.2024.",
                 "Vesimaksu: 22 €/henkilö/kk. Sähkö ei sisälly vuokraan.",
+                # When the notice period starts: its own clause, away from the durations
+                # (the near miss of the first real `ask`, 2026-12-17).
+                "Irtisanomisilmoitus: irtisanominen on tehtävä kirjallisesti ja toimitettava "
+                "toiselle osapuolelle todisteellisesti. Irtisanomisaika lasketaan "
+                "irtisanomiskuukauden viimeisestä päivästä.",
+                "Huoneiston hoito: vuokralaisen on hoidettava huoneistoa huolellisesti ja "
+                "ilmoitettava havaitsemistaan vioista ja puutteista viipymättä vuokranantajalle. "
+                "Huoneistossa ei saa tupakoida.",
+                "Avaimet: vuokralaiselle on luovutettu kolme (3) avainta. Kadonneen avaimen "
+                "vuoksi tehtävän lukon sarjoituksen kustannukset maksaa vuokralainen.",
+                # The durations as a lead-in plus indented bullets that do not repeat the
+                # word irtisanomisaika: the layout of the real lease (structure only).
+                "Irtisanomisaika: vuokralaisen irtisanomisaika on yksi (1) kalenterikuukausi. "
+                "Vuokranantajan irtisanomisaika riippuu siitä, kuinka kauan vuokrasuhde on "
+                "kestänyt:",
+                "• kolme (3) kuukautta, jos vuokrasuhde on kestänyt alle vuoden",
+                "• kuusi (6) kuukautta, jos vuokrasuhde on kestänyt vähintään vuoden",
             ],
             planted_pii={
                 "hetu": p["hetu"],
@@ -346,6 +359,7 @@ def build_docs() -> list[DemoDoc]:
 # ---------------------------------------------------------------------------
 
 FOOTER = "DEMO – keksitty asiakirja, ei oikeaa henkilö- tai yritystietoa."
+BULLET = "• "  # a body item starting with this is an indented list item
 
 
 def render_text_pdf(doc: DemoDoc, path: Path) -> None:
@@ -371,8 +385,15 @@ def render_text_pdf(doc: DemoDoc, path: Path) -> None:
         )
     )
     story = [Paragraph(doc.title, styles["Title"]), Spacer(1, 6 * mm), table, Spacer(1, 8 * mm)]
+    bullet_style = ParagraphStyle(
+        "Bullet", parent=styles["BodyText"], leftIndent=12 * mm, bulletIndent=6 * mm
+    )
     for para in doc.body:
-        story += [Paragraph(para, styles["BodyText"]), Spacer(1, 3 * mm)]
+        if para.startswith(BULLET):
+            text = para.removeprefix(BULLET)
+            story += [Paragraph(text, bullet_style, bulletText="•"), Spacer(1, 1 * mm)]
+        else:
+            story += [Paragraph(para, styles["BodyText"]), Spacer(1, 3 * mm)]
     story += [Spacer(1, 10 * mm), Paragraph(FOOTER, styles["Italic"])]
     pdf.build(story)
 
@@ -460,15 +481,20 @@ def document_lines(doc: DemoDoc, width_chars: int = 48) -> list[str]:
     lines = [doc.title, ""]
     lines += [f"{key}: {value}" for key, value in doc.header]
     lines.append("")
-    for para in doc.body:
-        current = ""
-        for word in para.split():
-            if current and len(current) + len(word) + 1 > width_chars:
-                lines.append(current)
-                current = word
+    for number, para in enumerate(doc.body):
+        # A list item is indented and hangs: "    • first line" / "      next line".
+        first, rest = ("    • ", "      ") if para.startswith(BULLET) else ("", "")
+        indent, current = first, ""
+        for word in para.removeprefix(BULLET).split():
+            if current and len(indent) + len(current) + len(word) + 1 > width_chars:
+                lines.append(indent + current)
+                indent, current = rest, word
             else:
                 current = f"{current} {word}".strip()
-        lines += [current, ""]
+        lines.append(indent + current)
+        next_is_bullet = number + 1 < len(doc.body) and doc.body[number + 1].startswith(BULLET)
+        if not next_is_bullet:
+            lines.append("")  # a blank line between paragraphs, none inside a list
     lines.append(FOOTER)
     return lines
 
