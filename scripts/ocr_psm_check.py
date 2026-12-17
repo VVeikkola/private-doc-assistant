@@ -14,8 +14,13 @@ PSM values tried by default (Tesseract manual, "Page segmentation method"):
   6  assume a single uniform block of text
   11 sparse text: find as much text as possible in no particular order
 
+--strips N also reads the page as N horizontal strips cut at blank rows (a horizontal
+projection profile), so the layout analysis sees one part of the page at a time; the row
+reports how many cuts fell in a blank gap and how many had to be forced through ink.
+
 Usage (on the Mac; terms are generic words you expect in the passage, not content):
     uv run python scripts/ocr_psm_check.py inbox-or-processed/folder/*.jpeg --find kuukautta
+    uv run python scripts/ocr_psm_check.py folder/* --find kuukautta --psm 3 --strips 4
 """
 
 import argparse
@@ -26,7 +31,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from doc_assistant.ingest.ocr import DEFAULT_LANG, preprocess
 from doc_assistant.ingest.photos import load_photo
@@ -34,6 +39,9 @@ from doc_assistant.ingest.photos import load_photo
 OCR_DPI = 300  # the value the pipeline uses; photos carry no meaningful dpi
 DEFAULT_PSMS = (3, 4, 6, 11)
 LOW_CONFIDENCE = 60.0
+INK_THRESHOLD = 128  # after autocontrast: darker than this is ink
+BLANK_ROW_INK = 0.01  # a row with at most 1 % ink pixels is a gap between text lines
+PROFILE_COLUMNS = (0.2, 0.8)  # measure ink only here: photo edges show the table, not paper
 
 
 @dataclass(frozen=True)
@@ -75,11 +83,55 @@ def run_tsv(image: Image.Image, psm: int) -> str:
     return out.stdout.decode("utf-8", errors="replace")
 
 
-def format_row(psm: int, stats: OcrStats, seconds: float) -> str:
+def blank_row_cuts(image: Image.Image, parts: int) -> tuple[list[int], int]:
+    """Where to cut the page into ``parts`` horizontal strips without splitting a line.
+
+    A horizontal projection profile: the share of ink pixels in every row, measured over
+    the middle columns only (the dark table around the paper would make every row look
+    inked; measured 2026-12-17 on a demo photo: 0 blank rows full width, 2 330 in the
+    middle 60 %). Each cut goes
+    to the blank row nearest the even split point, searched within half a strip; if no row
+    there is blank (a shadow, a photo, a table), the cut is forced at the split point.
+    Returns (cut rows from top to bottom, how many were forced).
+    """
+    gray = ImageOps.autocontrast(ImageOps.grayscale(image), cutoff=1)
+    ink = gray.point(lambda p: 255 if p < INK_THRESHOLD else 0)
+    width, height = ink.size
+    left, right = (int(width * f) for f in PROFILE_COLUMNS)
+    middle = ink.crop((left, 0, right, height)).resize((1, height), Image.Resampling.BOX)
+    row_ink = [v / 255 for v in middle.get_flattened_data()]
+    reach = height // (2 * parts)
+    cuts, forced = [], 0
+    for i in range(1, parts):
+        target = height * i // parts
+        window = range(max(0, target - reach), min(height, target + reach + 1))
+        blank = [row for row in window if row_ink[row] <= BLANK_ROW_INK]
+        if blank:
+            cuts.append(min(blank, key=lambda row: abs(row - target)))
+        else:
+            cuts.append(target)
+            forced += 1
+    return cuts, forced
+
+
+def strips_tsv(image: Image.Image, psm: int, parts: int) -> tuple[str, int, int]:
+    """OCR each strip separately; one TSV with the word rows of all strips, in order."""
+    cuts, forced = blank_row_cuts(image, parts)
+    edges = [0, *cuts, image.height]
+    header, rows = "", []
+    for top, bottom in zip(edges, edges[1:], strict=False):
+        if bottom - top < 10:  # nothing to read in a sliver
+            continue
+        lines = run_tsv(image.crop((0, top, image.width, bottom)), psm).splitlines()
+        header, rows = lines[0] if lines else header, rows + lines[1:]
+    return "\n".join([header, *rows]), len(cuts) - forced, forced
+
+
+def format_row(label: str, stats: OcrStats, seconds: float, extra: str = "") -> str:
     terms = "  ".join(f"{t}={n}" for t, n in stats.term_counts.items())
     return (
-        f"  psm {psm:>2}: {stats.words:4} words, conf {stats.mean_confidence:4.1f}, "
-        f"low {stats.low_confidence_share:4.0%}, {seconds:5.1f} s  {terms}"
+        f"  {label}: {stats.words:4} words, conf {stats.mean_confidence:4.1f}, "
+        f"low {stats.low_confidence_share:4.0%}, {seconds:5.1f} s  {terms}  {extra}"
     ).rstrip()
 
 
@@ -88,6 +140,9 @@ def main() -> None:
     parser.add_argument("images", nargs="+", type=Path)
     parser.add_argument("--find", nargs="*", default=[], help="generic words to count")
     parser.add_argument("--psm", nargs="*", type=int, default=list(DEFAULT_PSMS))
+    parser.add_argument(
+        "--strips", type=int, default=0, help="also OCR the page as N strips cut at blank rows"
+    )
     args = parser.parse_args()
     for index, path in enumerate(args.images, start=1):
         image = preprocess(load_photo(path))
@@ -95,7 +150,14 @@ def main() -> None:
         for psm in args.psm:
             start = time.perf_counter()
             stats = summarize_tsv(run_tsv(image, psm), args.find)
-            print(format_row(psm, stats, time.perf_counter() - start))
+            print(format_row(f"psm {psm:>2}", stats, time.perf_counter() - start))
+            if args.strips > 1:
+                start = time.perf_counter()
+                tsv, blank, forced = strips_tsv(image, psm, args.strips)
+                stats = summarize_tsv(tsv, args.find)
+                cuts = f"cuts {blank} blank / {forced} forced"
+                label = f"strips {args.strips} psm {psm:>2}"
+                print(format_row(label, stats, time.perf_counter() - start, cuts))
 
 
 if __name__ == "__main__":
